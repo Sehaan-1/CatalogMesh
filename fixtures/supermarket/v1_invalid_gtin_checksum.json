@@ -1,0 +1,7 @@
+{
+  "sku": "SKU-BAD-GTIN",
+  "name": "Wrong Check Digit Chocolate",
+  "gtin": "4006381333932",
+  "unit_price": "2.49",
+  "stock_count": 100
+}

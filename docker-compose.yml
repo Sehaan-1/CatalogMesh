@@ -1,0 +1,34 @@
+# State store + the one-command end-to-end demo (My Planning 011).
+#   docker compose up --build   ->  demo runs all three verticals, prints
+#   the report, and serves :8000 (/metrics, /health/merchants).
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: catalogmesh-postgres
+    environment:
+      # Dev-only credentials; real deployments inject secrets via the environment.
+      POSTGRES_USER: catalogmesh
+      POSTGRES_PASSWORD: catalogmesh
+      POSTGRES_DB: catalogmesh
+    ports:
+      - "5432:5432"
+    volumes:
+      - catalogmesh-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalogmesh -d catalogmesh"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  demo:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CATALOGMESH_DATABASE_URL: postgresql://catalogmesh:catalogmesh@postgres:5432/catalogmesh
+    ports:
+      - "8000:8000"
+
+volumes:
+  catalogmesh-pgdata:

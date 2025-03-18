@@ -1,0 +1,8 @@
+{
+  "product_code": "NDC-BAD-DOSAGE",
+  "name": "Unparseable Syrup",
+  "rx_required": true,
+  "active_ingredient": "codeine",
+  "dosage": "a couple splashes",
+  "price": "21.00"
+}

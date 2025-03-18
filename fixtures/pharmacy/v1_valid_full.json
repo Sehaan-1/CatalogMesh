@@ -1,0 +1,23 @@
+{
+  "product_code": "NDC-0069-0058-01",
+  "name": "Amoxicillin 500mg Capsules",
+  "rx_required": true,
+  "active_ingredient": "amoxicillin trihydrate",
+  "dosage": "500 mg",
+  "price": "14.75",
+  "batches": [
+    {
+      "batch_number": "AMX-2025-014",
+      "expiry_date": "2027-06-30",
+      "manufactured_on": "2025-02-01",
+      "quantity": 1200
+    },
+    {
+      "batch_number": "AMX-2025-022",
+      "expiry_date": "2027-09-30",
+      "quantity": 800
+    }
+  ],
+  "compliance": {"controlled_schedule": "c-ii"},
+  "cold_chain_required": false
+}

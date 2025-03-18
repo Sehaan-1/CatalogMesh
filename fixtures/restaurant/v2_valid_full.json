@@ -1,0 +1,14 @@
+{
+  "item_id": "r-pasta-003",
+  "name": "Truffle Pasta",
+  "price": "16.00",
+  "meal_periods": ["dinner"],
+  "availability_windows": [
+    {
+      "days": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+      "start_time": "17:00:00",
+      "end_time": "22:00:00"
+    }
+  ],
+  "partner_slot_hint": "dinner-rush"
+}

@@ -1,0 +1,6 @@
+{
+  "item_id": "r-bad-001",
+  "name": "Negative Price Burger",
+  "price": "-1.00",
+  "meal_periods": ["lunch"]
+}

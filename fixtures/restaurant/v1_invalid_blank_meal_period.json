@@ -1,0 +1,6 @@
+{
+  "item_id": "r-bad-004",
+  "name": "Empty Period Burger",
+  "price": "8.99",
+  "meal_periods": ["  "]
+}

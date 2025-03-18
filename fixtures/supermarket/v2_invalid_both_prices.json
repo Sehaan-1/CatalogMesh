@@ -1,0 +1,8 @@
+{
+  "sku": "SKU-BOTH-PRICES",
+  "name": "Ambiguous Pricing Item",
+  "gtin": "4006381333931",
+  "unit_price": "2.49",
+  "price_per_kg": "3.49",
+  "stock_count": 10
+}

@@ -1,0 +1,12 @@
+{
+  "product_code": "NDC-DUP-BATCH",
+  "name": "Duplicate Batch Numbers",
+  "rx_required": false,
+  "active_ingredient": "aspirin",
+  "dosage": "81mg",
+  "price": "5.00",
+  "batches": [
+    {"batch_number": "DUP-1", "expiry_date": "2027-01-01", "quantity": 10},
+    {"batch_number": "DUP-1", "expiry_date": "2027-06-01", "quantity": 20}
+  ]
+}

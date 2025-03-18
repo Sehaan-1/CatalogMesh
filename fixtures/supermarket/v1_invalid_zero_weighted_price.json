@@ -1,0 +1,8 @@
+{
+  "sku": "SKU-ZERO-WEIGHT",
+  "name": "Free Weighed Oranges",
+  "gtin": "10856123456784",
+  "unit_price": "0.00",
+  "is_weighted": true,
+  "stock_count": 50
+}

@@ -1,0 +1,39 @@
+{
+  "item_id": "r-burger-001",
+  "name": "Classic Cheeseburger",
+  "description": "Quarter-pound patty with cheddar",
+  "price": "8.99",
+  "meal_periods": ["Lunch", "DINNER"],
+  "modifier_groups": [
+    {
+      "group_id": "g-cook",
+      "name": "Cook Temperature",
+      "min_select": 1,
+      "max_select": 1,
+      "options": [
+        {"option_id": "o-med", "name": "Medium", "price_delta": "0"},
+        {"option_id": "o-well", "name": "Well Done", "price_delta": "0"}
+      ]
+    },
+    {
+      "group_id": "g-extras",
+      "name": "Extras",
+      "min_select": 0,
+      "max_select": 2,
+      "options": [
+        {"option_id": "o-bacon", "name": "Bacon", "price_delta": "1.50"},
+        {"option_id": "o-egg", "name": "Fried Egg", "price_delta": "1.00"},
+        {"option_id": "o-no-cheese", "name": "No Cheese", "price_delta": "-0.50"}
+      ]
+    }
+  ],
+  "combos": [
+    {
+      "combo_id": "c-combo-1",
+      "name": "Burger + Fries + Shake",
+      "component_item_ids": ["r-burger-001", "r-fries-001", "r-shake-001"]
+    }
+  ],
+  "prep_lead_time_mins": 12,
+  "partner_banner": "summer-menu"
+}

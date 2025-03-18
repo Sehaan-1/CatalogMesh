@@ -1,0 +1,13 @@
+{
+  "item_id": "r-bad-v2-001",
+  "name": "Zero Length Window",
+  "price": "16.00",
+  "meal_periods": ["dinner"],
+  "availability_windows": [
+    {
+      "days": ["monday"],
+      "start_time": "17:00:00",
+      "end_time": "17:00:00"
+    }
+  ]
+}

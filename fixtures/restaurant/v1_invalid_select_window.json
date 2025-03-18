@@ -1,0 +1,18 @@
+{
+  "item_id": "r-bad-003",
+  "name": "Impossible Select Burger",
+  "price": "8.99",
+  "meal_periods": ["lunch"],
+  "modifier_groups": [
+    {
+      "group_id": "g-bad",
+      "name": "Bad Group",
+      "min_select": 3,
+      "max_select": 1,
+      "options": [
+        {"option_id": "o1", "name": "One", "price_delta": "0"},
+        {"option_id": "o2", "name": "Two", "price_delta": "0"}
+      ]
+    }
+  ]
+}

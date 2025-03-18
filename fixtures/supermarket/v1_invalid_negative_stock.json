@@ -1,0 +1,7 @@
+{
+  "sku": "SKU-NEG-STOCK",
+  "name": "Impossible Inventory Item",
+  "gtin": "5901234123457",
+  "unit_price": "1.00",
+  "stock_count": -5
+}

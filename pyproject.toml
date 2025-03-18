@@ -1,0 +1,65 @@
+[project]
+name = "catalogmesh"
+version = "0.1.0"
+description = "Multi-vertical catalog ingestion platform (restaurant, supermarket, pharmacy)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7,<3",
+    "asyncpg>=0.29,<1",
+    "fastapi>=0.110,<1",
+    "httpx>=0.27,<1",
+    "tenacity>=8.2,<10",
+    "uvicorn>=0.29,<1",
+]
+
+[project.scripts]
+catalogmesh = "catalogmesh.cli:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pgserver>=0.1.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/catalogmesh"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/catalogmesh"]
+mypy_path = "src"
+
+# asyncpg ships no py.typed marker; calls are still exercised by the
+# integration suite against a real Postgres in every test run.
+[[tool.mypy.overrides]]
+module = "asyncpg"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "asyncpg.*"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"

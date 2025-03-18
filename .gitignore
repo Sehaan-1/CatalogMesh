@@ -1,0 +1,15 @@
+# Working copy of the system map (kept out of version control by design)
+.system-map.md
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/

@@ -1,0 +1,9 @@
+{
+  "product_code": "NDC-BAD-SCHEDULE",
+  "name": "Mystery Controlled Substance",
+  "rx_required": true,
+  "active_ingredient": "unknown",
+  "dosage": "10mg",
+  "price": "30.00",
+  "compliance": {"controlled_schedule": "C-VI"}
+}

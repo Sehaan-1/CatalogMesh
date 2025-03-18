@@ -1,0 +1,15 @@
+{
+  "product_code": "NDC-BAD-EXPIRY",
+  "name": "Expired Stock",
+  "rx_required": false,
+  "active_ingredient": "aspirin",
+  "dosage": "81mg",
+  "price": "5.00",
+  "batches": [
+    {
+      "batch_number": "BAD-1970",
+      "expiry_date": "1970-01-01",
+      "quantity": 10
+    }
+  ]
+}

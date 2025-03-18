@@ -1,0 +1,104 @@
+"""Per-merchant health and catalog freshness — shared by the CLI
+``freshness-check`` and the ``/health/merchants`` endpoint (one SQL source,
+so the cron alert and the HTTP probe can never disagree).
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+import asyncpg
+
+# Default freshness budget: an hourly-fed catalog misses one cycle at 3600s.
+DEFAULT_MAX_AGE_SECONDS = 3600.0
+
+
+@dataclass(frozen=True)
+class MerchantHealth:
+    merchant_id: str
+    last_payload_at: datetime | None  # newest raw payload received
+    catalog_age_seconds: float | None  # None = never published an item
+    pending_jobs: int
+    dlq_records: int
+    fresh: bool
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "merchant_id": self.merchant_id,
+            "last_payload_at": self.last_payload_at.isoformat() if self.last_payload_at else None,
+            "catalog_age_seconds": round(self.catalog_age_seconds, 3)
+            if self.catalog_age_seconds is not None
+            else None,
+            "pending_jobs": self.pending_jobs,
+            "dlq_records": self.dlq_records,
+            "fresh": self.fresh,
+        }
+
+
+_HEALTH_SQL = """
+SELECT
+    m.merchant_id,
+    (SELECT max(received_at) FROM raw_payloads p
+        WHERE p.merchant_id = m.merchant_id) AS last_payload_at,
+    (SELECT extract(epoch FROM (now() - min(c.updated_at)))
+        FROM canonical_items c WHERE c.merchant_id = m.merchant_id)
+        AS catalog_age_seconds,
+    (SELECT count(*) FROM ingestion_jobs j
+        JOIN raw_payloads p ON p.payload_id = j.payload_id
+        WHERE p.merchant_id = m.merchant_id
+          AND j.status IN ('pending', 'processing')) AS pending_jobs,
+    (SELECT count(*) FROM dlq_records d
+        WHERE d.merchant_id = m.merchant_id) AS dlq_records
+FROM merchants m
+ORDER BY m.merchant_id
+"""
+
+
+async def merchant_health(
+    conn: asyncpg.Connection, *, max_age_seconds: float
+) -> list[MerchantHealth]:
+    """Health of every merchant: age of the OLDEST live row vs the budget.
+
+    Using min(updated_at) (not max) means one stale item out of thousands
+    still flags the merchant — freshness is a guarantee about the whole
+    catalog, not its newest member.
+    """
+    rows = await conn.fetch(_HEALTH_SQL)
+    health: list[MerchantHealth] = []
+    for row in rows:
+        age = row["catalog_age_seconds"]
+        catalog_age = float(age) if age is not None else None
+        health.append(
+            MerchantHealth(
+                merchant_id=str(row["merchant_id"]),
+                last_payload_at=row["last_payload_at"],
+                catalog_age_seconds=catalog_age,
+                pending_jobs=int(row["pending_jobs"]),
+                dlq_records=int(row["dlq_records"]),
+                fresh=catalog_age is not None and catalog_age <= max_age_seconds,
+            )
+        )
+    return health
+
+
+async def catalog_freshness_p95(conn: asyncpg.Connection) -> float:
+    """p95 age of live catalog rows in seconds (0.0 when catalog is empty)."""
+    value = await conn.fetchval(
+        """
+        SELECT coalesce(
+            percentile_cont(0.95) WITHIN GROUP (
+                ORDER BY extract(epoch FROM (now() - updated_at))
+            ),
+            0
+        )
+        FROM canonical_items
+        """
+    )
+    return float(value)
+
+
+__all__ = [
+    "DEFAULT_MAX_AGE_SECONDS",
+    "MerchantHealth",
+    "catalog_freshness_p95",
+    "merchant_health",
+]

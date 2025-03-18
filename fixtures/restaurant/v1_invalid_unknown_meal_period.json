@@ -1,0 +1,6 @@
+{
+  "item_id": "r-bad-002",
+  "name": "Typo Burger",
+  "price": "8.99",
+  "meal_periods": ["lunch", "brunchy"]
+}
