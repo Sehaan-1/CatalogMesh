@@ -19,6 +19,15 @@ The demo resets its schema, runs all three verticals through real transports
 (signed webhook POST, REST poll, CSV), prints a freshness report, then serves
 `/metrics`, `/health/merchants`, and `/webhooks/{merchant}`.
 
+## Demo
+
+<p align="center">
+  <img src="docs/catalogmesh-operations.gif" alt="CatalogMesh operations walkthrough: connect, ingest, stage, publish, and replay" width="960">
+</p>
+
+A two-minute run through the full operations flow — connect, ingest, validate,
+stage, publish, and replay — recorded against the local stack.
+
 ## Architecture
 
 ```text
