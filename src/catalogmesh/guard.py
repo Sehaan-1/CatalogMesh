@@ -19,6 +19,7 @@ that is precisely what makes a truncated partner file detectable.
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, Literal
 
 import asyncpg
@@ -29,6 +30,15 @@ logger = logging.getLogger(__name__)
 
 STAGED_SOURCES: Final = ("poll", "csv")
 BLOCKED_STATUS: Final = "blocked_pending_approval"
+RUN_STATUSES: Final = (
+    "running",
+    "completed",
+    "failed",
+    BLOCKED_STATUS,
+    "approved",
+    "rolled_back",
+)
+DEFAULT_RUN_LIST_LIMIT: Final = 50
 
 
 @dataclass(frozen=True)
@@ -111,6 +121,81 @@ class PublishDecision:
         }
 
 
+@dataclass(frozen=True)
+class RunSummary:
+    """One inbox row: enough context to pick a run, nothing to decode."""
+
+    run_id: int
+    merchant_id: str
+    source: str
+    status: str
+    started_at: datetime
+    staged_count: int
+    live_count: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "merchant_id": self.merchant_id,
+            "source": self.source,
+            "status": self.status,
+            "started_at": self.started_at.isoformat(),
+            "staged_count": self.staged_count,
+            "live_count": self.live_count,
+        }
+
+
+@dataclass(frozen=True)
+class RuleBreach:
+    """One policy rule evaluated against the diff, tripped or not."""
+
+    rule: str
+    observed: float | None
+    threshold: float
+    tripped: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "rule": self.rule,
+            "observed": self.observed,
+            "threshold": self.threshold,
+            "tripped": self.tripped,
+        }
+
+
+@dataclass(frozen=True)
+class RunInspection:
+    """A run's state plus the pre-approval diff preview and rule verdicts."""
+
+    run_id: int
+    merchant_id: str
+    source: str
+    status: str
+    started_at: datetime
+    finished_at: datetime | None
+    diff: CatalogDiff | None
+    policy: BlastRadiusPolicy
+    rules: tuple[RuleBreach, ...]
+
+    @property
+    def tripped(self) -> tuple[str, ...]:
+        return tuple(rule.rule for rule in self.rules if rule.tripped)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "merchant_id": self.merchant_id,
+            "source": self.source,
+            "status": self.status,
+            "started_at": self.started_at.isoformat(),
+            "finished_at": self.finished_at.isoformat() if self.finished_at else None,
+            "diff": self.diff.as_dict() if self.diff else None,
+            "policy": self.policy.as_dict(),
+            "rules": [rule.as_dict() for rule in self.rules],
+            "tripped": list(self.tripped),
+        }
+
+
 # Price extraction shared by zero-price and ratio metrics: the three verticals
 # name their money field differently (price / unit_price / price_per_kg), and
 # supermarket v2 makes unit_price XOR price_per_kg mandatory. Values reaching
@@ -166,6 +251,46 @@ async def compute_diff(conn: asyncpg.Connection, *, run_id: int, merchant_id: st
         zero_price_count=int(row["zero_price_count"]),
         max_price_ratio=float(ratio) if ratio is not None else None,
     )
+
+
+async def list_runs(
+    conn: asyncpg.Connection,
+    *,
+    status: str | None = BLOCKED_STATUS,
+    limit: int = DEFAULT_RUN_LIST_LIMIT,
+) -> list[RunSummary]:
+    """The runs inbox, newest first; ``status=None`` lists every state.
+
+    Counts are of what is staged *right now* and what the merchant has live,
+    so a blocked run shows exactly what an approval would change.
+    """
+    rows = await conn.fetch(
+        """
+        SELECT r.run_id, r.merchant_id, r.source, r.status, r.started_at,
+               (SELECT count(*) FROM shadow_items s
+                 WHERE s.run_id = r.run_id) AS staged_count,
+               (SELECT count(*) FROM canonical_items c
+                 WHERE c.merchant_id = r.merchant_id) AS live_count
+        FROM ingestion_runs r
+        WHERE ($1::text IS NULL OR r.status = $1)
+        ORDER BY r.started_at DESC, r.run_id DESC
+        LIMIT $2
+        """,
+        status,
+        limit,
+    )
+    return [
+        RunSummary(
+            run_id=int(row["run_id"]),
+            merchant_id=str(row["merchant_id"]),
+            source=str(row["source"]),
+            status=str(row["status"]),
+            started_at=row["started_at"],
+            staged_count=int(row["staged_count"]),
+            live_count=int(row["live_count"]),
+        )
+        for row in rows
+    ]
 
 
 async def get_policy(conn: asyncpg.Connection, merchant_id: str) -> BlastRadiusPolicy:
@@ -227,16 +352,72 @@ async def set_policy(
     return effective
 
 
+def evaluate_rules(diff: CatalogDiff, policy: BlastRadiusPolicy) -> tuple[RuleBreach, ...]:
+    """Every rule with its observed value, threshold, and verdict."""
+    return (
+        RuleBreach(
+            rule="deactivated_pct",
+            observed=diff.deactivated_pct,
+            threshold=policy.max_deactivated_pct,
+            tripped=diff.deactivated_pct > policy.max_deactivated_pct,
+        ),
+        RuleBreach(
+            rule="zero_price_pct",
+            observed=diff.zero_price_pct,
+            threshold=policy.max_zero_price_pct,
+            tripped=diff.zero_price_pct > policy.max_zero_price_pct,
+        ),
+        RuleBreach(
+            rule="max_price_ratio",
+            observed=diff.max_price_ratio,
+            threshold=policy.max_price_ratio,
+            tripped=(
+                diff.max_price_ratio is not None and diff.max_price_ratio > policy.max_price_ratio
+            ),
+        ),
+    )
+
+
 def evaluate_policy(diff: CatalogDiff, policy: BlastRadiusPolicy) -> tuple[str, ...]:
     """Names of every rule strictly exceeded by the diff (empty = safe)."""
-    tripped: list[str] = []
-    if diff.deactivated_pct > policy.max_deactivated_pct:
-        tripped.append("deactivated_pct")
-    if diff.zero_price_pct > policy.max_zero_price_pct:
-        tripped.append("zero_price_pct")
-    if diff.max_price_ratio is not None and diff.max_price_ratio > policy.max_price_ratio:
-        tripped.append("max_price_ratio")
-    return tuple(tripped)
+    return tuple(breach.rule for breach in evaluate_rules(diff, policy) if breach.tripped)
+
+
+async def inspect_run(conn: asyncpg.Connection, *, run_id: int) -> RunInspection:
+    """One run with its policy and, while blocked, the full diff preview.
+
+    The preview recomputes the same diff the breaker evaluated, so the
+    operator sees exactly what approve would publish and which rules tripped.
+    """
+    row = await conn.fetchrow(
+        """
+        SELECT merchant_id, source, status, started_at, finished_at
+        FROM ingestion_runs WHERE run_id = $1
+        """,
+        run_id,
+    )
+    if row is None:
+        raise ValueError(f"unknown run {run_id}")
+    merchant_id = str(row["merchant_id"])
+    status = str(row["status"])
+    policy = await get_policy(conn, merchant_id)
+    diff: CatalogDiff | None = None
+    rules: tuple[RuleBreach, ...] = ()
+    if status == BLOCKED_STATUS:
+        # Shadow rows are still present: this is the pending publish.
+        diff = await compute_diff(conn, run_id=run_id, merchant_id=merchant_id)
+        rules = evaluate_rules(diff, policy)
+    return RunInspection(
+        run_id=run_id,
+        merchant_id=merchant_id,
+        source=str(row["source"]),
+        status=status,
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        diff=diff,
+        policy=policy,
+        rules=rules,
+    )
 
 
 def build_alert(
