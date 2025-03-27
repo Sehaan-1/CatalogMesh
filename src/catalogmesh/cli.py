@@ -1,5 +1,7 @@
 """catalogmesh CLI — on-call operations and reporting.
 
+    catalogmesh runs list      [--status S] [--format table|json]  # blocked inbox
+    catalogmesh runs inspect   --run-id <id> [--format table|json] # diff preview
     catalogmesh approve        --run-id <id>    # publish the staged sync to live
     catalogmesh rollback       --run-id <id>    # discard the staged sync
     catalogmesh schema-report  --vertical <v>   # ranked Schema Evolution Proposal
@@ -24,7 +26,16 @@ from collections.abc import Sequence
 from catalogmesh.db import create_pool
 from catalogmesh.db.repo import DlqErrorType
 from catalogmesh.dlq import list_dlq, replay_run
-from catalogmesh.guard import approve_run, rollback_run
+from catalogmesh.guard import (
+    BLOCKED_STATUS,
+    DEFAULT_RUN_LIST_LIMIT,
+    RUN_STATUSES,
+    RunInspection,
+    approve_run,
+    inspect_run,
+    list_runs,
+    rollback_run,
+)
 from catalogmesh.health import DEFAULT_MAX_AGE_SECONDS, merchant_health
 from catalogmesh.schema_report import build_schema_evolution_proposal
 
@@ -47,6 +58,25 @@ def build_parser() -> argparse.ArgumentParser:
         command = sub.add_parser(name)
         command.add_argument("--run-id", type=int, required=True)
         _add_dsn(command)
+    runs = sub.add_parser("runs", help="blocked-run inbox and pre-approval diff preview")
+    runs_sub = runs.add_subparsers(dest="runs_command", required=True)
+    runs_list = runs_sub.add_parser("list", help="runs awaiting a decision (default: blocked)")
+    runs_list.add_argument(
+        "--status",
+        choices=(*RUN_STATUSES, "all"),
+        default=BLOCKED_STATUS,
+        help=f"run status filter (default: {BLOCKED_STATUS})",
+    )
+    runs_list.add_argument("--limit", type=int, default=DEFAULT_RUN_LIST_LIMIT)
+    runs_list.add_argument("--format", choices=("table", "json"), default="table")
+    _add_dsn(runs_list)
+    runs_inspect = runs_sub.add_parser(
+        "inspect", help="one run's diff, thresholds, and tripped rules"
+    )
+    runs_inspect.add_argument("--run-id", type=int, required=True)
+    runs_inspect.add_argument("--format", choices=("table", "json"), default="table")
+    _add_dsn(runs_inspect)
+
     report = sub.add_parser("schema-report")
     report.add_argument("--vertical", required=True, choices=VERTICALS)
     report.add_argument("--format", choices=("md", "json"), default="md")
@@ -99,6 +129,93 @@ async def _execute(command: str, run_id: int, dsn: str) -> dict[str, object]:
         return decision.as_dict()
     finally:
         await pool.close()
+
+
+def _format_metric(value: float | None) -> str:
+    return "-" if value is None else f"{value:.4f}"
+
+
+def _render_inspection(inspection: RunInspection) -> str:
+    finished = inspection.finished_at.isoformat() if inspection.finished_at else "-"
+    lines = [
+        f"run {inspection.run_id}: {inspection.merchant_id} ({inspection.source})",
+        f"status: {inspection.status}   started: "
+        f"{inspection.started_at.isoformat()}   finished: {finished}",
+        "",
+    ]
+    diff = inspection.diff
+    if diff is None:
+        lines.append("diff: none (run is not blocked; staged rows were already consumed)")
+        return "\n".join(lines)
+    lines.append(
+        f"staged {diff.shadow_count} / live {diff.live_count}   "
+        f"added {diff.added_count}   modified {diff.modified_count}   "
+        f"deactivated {diff.deactivated_count} ({diff.deactivated_pct:.4f}%)   "
+        f"zero_price {diff.zero_price_count} ({diff.zero_price_pct:.4f}%)   "
+        f"max_price_ratio {_format_metric(diff.max_price_ratio)}"
+    )
+    lines.append("")
+    rows = [
+        [
+            rule.rule,
+            _format_metric(rule.observed),
+            _format_metric(rule.threshold),
+            "YES" if rule.tripped else "no",
+        ]
+        for rule in inspection.rules
+    ]
+    lines.append(_render_table(("rule", "observed", "threshold", "tripped"), rows))
+    lines.append("")
+    lines.append(
+        f"next: catalogmesh approve --run-id {inspection.run_id} | "
+        f"catalogmesh rollback --run-id {inspection.run_id}"
+    )
+    return "\n".join(lines)
+
+
+async def _runs_list_command(dsn: str, status: str, limit: int, output_format: str) -> str:
+    pool = await create_pool(dsn)
+    try:
+        async with pool.acquire() as conn:
+            runs = await list_runs(
+                conn,
+                status=None if status == "all" else status,
+                limit=limit,
+            )
+    finally:
+        await pool.close()
+    if output_format == "json":
+        return json.dumps([run.as_dict() for run in runs], indent=2, sort_keys=True)
+    if not runs:
+        return "no runs match"
+    rows = [
+        [
+            str(run.run_id),
+            run.merchant_id,
+            run.source,
+            run.status,
+            str(run.staged_count),
+            str(run.live_count),
+            run.started_at.isoformat(),
+        ]
+        for run in runs
+    ]
+    return _render_table(
+        ("run_id", "merchant", "source", "status", "staged", "live", "started_at"),
+        rows,
+    )
+
+
+async def _runs_inspect_command(dsn: str, run_id: int, output_format: str) -> str:
+    pool = await create_pool(dsn)
+    try:
+        async with pool.acquire() as conn:
+            inspection = await inspect_run(conn, run_id=run_id)
+    finally:
+        await pool.close()
+    if output_format == "json":
+        return json.dumps(inspection.as_dict(), indent=2, sort_keys=True)
+    return _render_inspection(inspection)
 
 
 async def _report(vertical: str, dsn: str, output_format: str) -> str:
@@ -241,6 +358,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "schema-report":
             output = asyncio.run(_report(args.vertical, args.dsn, args.format))
             print(output)
+            return 0
+        if args.command == "runs":
+            if args.runs_command == "list":
+                print(
+                    asyncio.run(
+                        _runs_list_command(
+                            args.dsn,
+                            args.status,
+                            args.limit,
+                            args.format,
+                        )
+                    )
+                )
+                return 0
+            print(asyncio.run(_runs_inspect_command(args.dsn, args.run_id, args.format)))
             return 0
         if args.command == "dlq":
             if args.dlq_command == "list":
