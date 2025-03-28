@@ -229,6 +229,130 @@ def test_cli_approve_is_atomic_under_mid_commit_failure(
     assert after["prices"]["k0"] == "2.00"
 
 
+def _blocked_run_id(uri: str) -> int:
+    async def _fetch() -> int:
+        pool = await create_pool(uri)
+        try:
+            async with pool.acquire() as conn:
+                return int(
+                    await conn.fetchval(
+                        "SELECT run_id FROM ingestion_runs "
+                        "WHERE status = 'blocked_pending_approval'"
+                    )
+                )
+        finally:
+            await pool.close()
+
+    return run_async(_fetch())
+
+
+def test_cli_runs_list_shows_blocked_inbox(
+    blocked_uri: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["runs", "list", "--status", BLOCKED_STATUS, "--dsn", blocked_uri])
+
+    assert exit_code == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[0].startswith("run_id  merchant")
+    columns = lines[2].split()
+    assert columns[0] == str(_blocked_run_id(blocked_uri))
+    assert columns[1:6] == [MERCHANT, "csv", BLOCKED_STATUS, "1", "4"]
+
+
+def test_cli_runs_list_json_and_status_filter(
+    blocked_uri: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["runs", "list", "--format", "json", "--dsn", blocked_uri])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert exit_code == 0
+    assert len(payload) == 1
+    assert payload[0]["merchant_id"] == MERCHANT
+    assert payload[0]["staged_count"] == 1
+    assert payload[0]["live_count"] == 4
+
+    assert main(["runs", "list", "--status", "completed", "--dsn", blocked_uri]) == 0
+    assert capsys.readouterr().out.strip() == "no runs match"
+
+    assert main(["runs", "list", "--status", "all", "--dsn", blocked_uri]) == 0
+    assert BLOCKED_STATUS in capsys.readouterr().out
+
+
+def test_cli_runs_inspect_renders_diff_and_tripped_rules(
+    blocked_uri: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_id = _blocked_run_id(blocked_uri)
+    exit_code = main(["runs", "inspect", "--run-id", str(run_id), "--dsn", blocked_uri])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert f"run {run_id}: {MERCHANT} (csv)" in output
+    assert f"status: {BLOCKED_STATUS}" in output
+    assert "staged 1 / live 4" in output
+    assert "deactivated 3 (75.0000%)" in output
+    assert "deactivated_pct" in output
+    assert "75.0000" in output
+    assert "25.0000" in output
+    assert "YES" in output
+    assert f"catalogmesh approve --run-id {run_id}" in output
+
+
+def test_cli_runs_inspect_json_carries_policy_and_verdicts(
+    blocked_uri: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_id = _blocked_run_id(blocked_uri)
+    exit_code = main(
+        [
+            "runs",
+            "inspect",
+            "--run-id",
+            str(run_id),
+            "--format",
+            "json",
+            "--dsn",
+            blocked_uri,
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out)
+
+    assert exit_code == 0
+    assert payload["status"] == BLOCKED_STATUS
+    assert payload["diff"]["live_count"] == 4
+    assert payload["diff"]["shadow_count"] == 1
+    assert payload["diff"]["deactivated_count"] == 3
+    assert payload["policy"]["max_deactivated_pct"] == 25.0
+    assert payload["tripped"] == ["deactivated_pct", "max_price_ratio"]
+    assert [rule["rule"] for rule in payload["rules"]] == [
+        "deactivated_pct",
+        "zero_price_pct",
+        "max_price_ratio",
+    ]
+
+
+def test_cli_runs_inspect_after_rollback_has_no_preview(
+    blocked_uri: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_id = _blocked_run_id(blocked_uri)
+    assert main(["rollback", "--run-id", str(run_id), "--dsn", blocked_uri]) == 0
+    capsys.readouterr()
+
+    exit_code = main(["runs", "inspect", "--run-id", str(run_id), "--dsn", blocked_uri])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "status: rolled_back" in output
+    assert "diff: none" in output
+
+
+def test_cli_runs_inspect_rejects_unknown_run(
+    blocked_uri: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["runs", "inspect", "--run-id", "999", "--dsn", blocked_uri])
+
+    assert exit_code == 1
+    assert "unknown run 999" in capsys.readouterr().err
+
+
 def test_cli_requires_dsn(capsys: pytest.CaptureFixture[str], monkeypatch) -> None:
     monkeypatch.delenv("CATALOGMESH_DATABASE_URL", raising=False)
     exit_code = main(["approve", "--run-id", "1"])
