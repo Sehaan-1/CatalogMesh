@@ -73,7 +73,9 @@ stage, publish, and replay — recorded against the local stack.
 | Profiler | Schema-gap profiler & RFC generator |
 | Operations | DLQ replay CLI, observability, chaos suite |
 
-On-call tooling includes `catalogmesh dlq list|replay` (triage + synchronous reprocessing
+On-call tooling includes `catalogmesh runs list|inspect` (the blocked-run inbox:
+merchant, staged/live counts, thresholds, and the exact tripped rules from the
+pre-approval diff), `catalogmesh dlq list|replay` (triage + synchronous reprocessing
 from the raw log, `--dry-run` supported), `catalogmesh freshness-check`
 (cron exit code), `GET /metrics` + `GET /health/merchants`
 (`ingestion_lag_seconds`, `dlq_rate_by_error_type`,
@@ -113,7 +115,7 @@ src/catalogmesh/
   metrics.py            # hand-rolled Prometheus registry
   observability.py      # /metrics + /health/merchants app
   demo.py               # three-vertical end-to-end demo entrypoint
-  cli.py                # approve|rollback|schema-report|dlq|freshness-check
+  cli.py                # runs|approve|rollback|schema-report|dlq|freshness-check
 scripts/benchmark.py    # the numbers quoted above
 fixtures/               # multi-vertical partner payloads (valid + invalid)
 tests/                  # contract matrix + Postgres integration + chaos (187)
