@@ -12,6 +12,7 @@ import csv
 import hashlib
 import json
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -48,6 +49,133 @@ def iter_row_chunks(path: Path, *, chunk_size: int = DEFAULT_CHUNK_SIZE) -> Iter
                 chunk = []
         if chunk:
             yield chunk
+
+
+@dataclass(frozen=True)
+class RowValidationError:
+    """One malformed CSV row, identified by its 1-based file line number.
+
+    The header occupies line 1, so the first data row is row 2 — numbers
+    match what a partner sees opening the file in a spreadsheet.
+    """
+
+    row_number: int
+    error_type: str
+    detail: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "row_number": self.row_number,
+            "error_type": self.error_type,
+            "detail": self.detail,
+        }
+
+
+@dataclass
+class CsvValidationReport:
+    """Outcome of validating a CSV file without ingesting it (no DB writes)."""
+
+    path: str
+    vertical: str
+    contract_version: int
+    total_rows: int = 0
+    valid_rows: int = 0
+    errors: list[RowValidationError] = field(default_factory=list)
+
+    @property
+    def invalid_rows(self) -> int:
+        return len(self.errors)
+
+    @property
+    def is_valid(self) -> bool:
+        return not self.errors
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "path": self.path,
+            "vertical": self.vertical,
+            "contract_version": self.contract_version,
+            "total_rows": self.total_rows,
+            "valid_rows": self.valid_rows,
+            "invalid_rows": self.invalid_rows,
+            "is_valid": self.is_valid,
+            "errors": [error.as_dict() for error in self.errors],
+        }
+
+
+def _iter_row_validations(
+    path: Path,
+    model_cls: type[CanonicalModel],
+) -> Iterator[tuple[int, bool, RowValidationError | None]]:
+    """Stream rows one at a time, yielding ``(row_number, is_data_row, error)``.
+
+    Constant memory in the file size: one row lives at a time, mirroring
+    ``iter_row_chunks`` normalization (rows are validated exactly as ingest
+    would see them).
+    """
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None:
+            yield 1, False, RowValidationError(1, DlqErrorType.SCHEMA_MISMATCH.value, "missing header row")
+            return
+        for row_number, raw in enumerate(reader, start=2):
+            row: CsvRow = {key: value for key, value in raw.items() if key is not None}
+            try:
+                model_cls.model_validate(row)
+            except ValidationError as exc:
+                yield (
+                    row_number,
+                    True,
+                    RowValidationError(
+                        row_number,
+                        classify_validation_error(exc).value,
+                        format_validation_error(exc),
+                    ),
+                )
+            else:
+                yield row_number, True, None
+
+
+def iter_validation_errors(
+    path: Path,
+    *,
+    vertical: str = "supermarket",
+    contract_version: int = LATEST_VERSION,
+) -> Iterator[RowValidationError]:
+    """Yield one ``RowValidationError`` per malformed row, streaming the file."""
+    model_cls = get_model(vertical, contract_version)
+    for _row_number, _is_data, error in _iter_row_validations(path, model_cls):
+        if error is not None:
+            yield error
+
+
+def validate_csv_file(
+    path: Path,
+    *,
+    vertical: str = "supermarket",
+    contract_version: int = LATEST_VERSION,
+) -> CsvValidationReport:
+    """Validate every row against the contract; write nothing anywhere.
+
+    Lets partners fix a malformed feed before it creates an ingestion run
+    and DLQ records. Raises ``FileNotFoundError``/``ValueError`` (unknown
+    vertical or contract version) exactly as ``path.open``/``get_model`` do.
+    """
+    model_cls = get_model(vertical, contract_version)
+    report = CsvValidationReport(
+        path=str(path), vertical=vertical, contract_version=contract_version
+    )
+    for _row_number, is_data, error in _iter_row_validations(path, model_cls):
+        if not is_data:
+            if error is not None:
+                report.errors.append(error)
+            continue
+        report.total_rows += 1
+        if error is None:
+            report.valid_rows += 1
+        else:
+            report.errors.append(error)
+    return report
 
 
 class CsvIngestor(BasePartnerAdapter):
@@ -137,4 +265,13 @@ class CsvIngestor(BasePartnerAdapter):
         return f"csv:{self.merchant_id}:{digest}"
 
 
-__all__ = ["CsvIngestor", "DEFAULT_CHUNK_SIZE", "CsvRow", "iter_row_chunks"]
+__all__ = [
+    "CsvIngestor",
+    "CsvRow",
+    "CsvValidationReport",
+    "DEFAULT_CHUNK_SIZE",
+    "RowValidationError",
+    "iter_row_chunks",
+    "iter_validation_errors",
+    "validate_csv_file",
+]
