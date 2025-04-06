@@ -9,6 +9,9 @@
     catalogmesh dlq list       [--merchant X] [--error-type Y] [--format table|json]
     catalogmesh dlq replay     --run-id <id> [--dry-run]   # reprocess from raw log
     catalogmesh freshness-check [--max-age-seconds N] [--format table|json]
+    catalogmesh csv validate --file <path>  # offline, no DB writes
+                                                #   [--vertical v] [--contract-version N]
+                                                #   [--format table|json]
 
 approve/rollback each run in a single transaction: either the whole state
 transition lands (status + shadow + canonical) or nothing does. Exit codes:
@@ -22,7 +25,9 @@ import json
 import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
+from catalogmesh.contracts import LATEST_VERSION
 from catalogmesh.db import create_pool
 from catalogmesh.db.repo import DlqErrorType
 from catalogmesh.dlq import list_dlq, replay_run
@@ -38,6 +43,7 @@ from catalogmesh.guard import (
 )
 from catalogmesh.health import DEFAULT_MAX_AGE_SECONDS, merchant_health
 from catalogmesh.schema_report import build_schema_evolution_proposal
+from catalogmesh.transports.csv_ingestor import CsvValidationReport, validate_csv_file
 
 DSN_ENV = "CATALOGMESH_DATABASE_URL"
 VERTICALS = ("restaurant", "supermarket", "pharmacy")
@@ -115,6 +121,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     freshness.add_argument("--format", choices=("table", "json"), default="table")
     _add_dsn(freshness)
+
+    csv_cmd = sub.add_parser("csv", help="offline CSV feed checks (no database access)")
+    csv_sub = csv_cmd.add_subparsers(dest="csv_command", required=True)
+    csv_validate = csv_sub.add_parser(
+        "validate", help="stream-validate a file; report row errors, write nothing"
+    )
+    csv_validate.add_argument("--file", required=True, help="CSV file to validate")
+    csv_validate.add_argument("--vertical", choices=VERTICALS, default="supermarket")
+    csv_validate.add_argument(
+        "--contract-version",
+        type=int,
+        default=LATEST_VERSION,
+        help=f"contract version (default: {LATEST_VERSION})",
+    )
+    csv_validate.add_argument("--format", choices=("table", "json"), default="table")
     return parser
 
 
@@ -349,8 +370,46 @@ async def _freshness_command(
     return f"{table}\n{summary}", 0 if all_fresh else 1
 
 
+def _render_csv_validation(report: CsvValidationReport) -> str:
+    if not report.errors:
+        table = "no validation errors"
+    else:
+        rows = [[str(error.row_number), error.error_type, error.detail] for error in report.errors]
+        table = _render_table(("row", "error_type", "detail"), rows)
+    if report.is_valid:
+        verdict = "valid"
+    else:
+        verdict = "invalid"
+    summary = (
+        f"{report.path}: {report.total_rows} row(s), {report.valid_rows} valid, "
+        f"{report.invalid_rows} invalid ({verdict}; "
+        f"vertical={report.vertical} contract v{report.contract_version})"
+    )
+    return f"{table}\n{summary}"
+
+
+def _csv_validate_command(
+    path: Path, vertical: str, contract_version: int, output_format: str
+) -> tuple[str, int]:
+    report = validate_csv_file(path, vertical=vertical, contract_version=contract_version)
+    if output_format == "json":
+        return json.dumps(report.as_dict(), indent=2, sort_keys=True), 0 if report.is_valid else 1
+    return _render_csv_validation(report), 0 if report.is_valid else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    # csv validate is offline: no DSN, no pool, no writes — handle it first.
+    if args.command == "csv" and args.csv_command == "validate":
+        try:
+            output, exit_code = _csv_validate_command(
+                Path(args.file), args.vertical, args.contract_version, args.format
+            )
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(output)
+        return exit_code
     if not args.dsn:
         print(f"error: no DSN; pass --dsn or set {DSN_ENV}", file=sys.stderr)
         return 1

@@ -116,7 +116,11 @@ def _iter_row_validations(
     with path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
-            yield 1, False, RowValidationError(1, DlqErrorType.SCHEMA_MISMATCH.value, "missing header row")
+            yield (
+                1,
+                False,
+                RowValidationError(1, DlqErrorType.SCHEMA_MISMATCH.value, "missing header row"),
+            )
             return
         for row_number, raw in enumerate(reader, start=2):
             row: CsvRow = {key: value for key, value in raw.items() if key is not None}
