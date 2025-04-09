@@ -73,6 +73,13 @@ stage, publish, and replay — recorded against the local stack.
 | Profiler | Schema-gap profiler & RFC generator |
 | Operations | DLQ replay CLI, observability, chaos suite |
 
+Partners can pre-check a feed with `catalogmesh csv validate --file feed.csv`
+(offline: streams the file, reports 1-based row numbers and error types,
+writes nothing to the database, exit 1 when any row is invalid) — fix
+malformed rows there instead of creating an ingestion run and DLQ records,
+then ingest the clean file. Supports `--vertical`, `--contract-version`,
+and `--format json`.
+
 On-call tooling includes `catalogmesh runs list|inspect` (the blocked-run inbox:
 merchant, staged/live counts, thresholds, and the exact tripped rules from the
 pre-approval diff), `catalogmesh dlq list|replay` (triage + synchronous reprocessing
