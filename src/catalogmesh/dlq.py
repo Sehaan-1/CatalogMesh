@@ -47,9 +47,17 @@ async def list_dlq(
     *,
     merchant_id: str | None = None,
     error_type: DlqErrorType | None = None,
+    open_only: bool = False,
+    run_id: int | None = None,
     limit: int = 50,
 ) -> list[DlqRecord]:
-    """Filtered, newest-first DLQ listing for on-call triage."""
+    """Filtered, newest-first DLQ listing for on-call triage.
+
+    ``open_only`` restricts to records not yet replayed
+    (``replayed_at IS NULL``) — the failures still needing attention.
+    ``run_id`` restricts to payloads ingested by one run (via
+    ``raw_payloads``), so a run can be selected for replay.
+    """
     clauses: list[str] = []
     params: list[object] = []
     if merchant_id is not None:
@@ -58,6 +66,13 @@ async def list_dlq(
     if error_type is not None:
         params.append(error_type.value)
         clauses.append(f"d.error_type = ${len(params)}")
+    if open_only:
+        clauses.append("d.replayed_at IS NULL")
+    join = ""
+    if run_id is not None:
+        params.append(run_id)
+        clauses.append(f"p.run_id = ${len(params)}")
+        join = "JOIN raw_payloads p ON p.payload_id = d.payload_id"
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.append(limit)
     rows = await conn.fetch(
@@ -65,6 +80,7 @@ async def list_dlq(
         SELECT d.dlq_id, d.payload_id, d.merchant_id, d.error_type,
                d.error_detail, d.created_at, d.replayed_at
         FROM dlq_records d
+        {join}
         {where}
         ORDER BY d.dlq_id DESC
         LIMIT ${len(params)}
