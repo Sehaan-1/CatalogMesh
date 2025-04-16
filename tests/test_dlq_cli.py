@@ -110,6 +110,59 @@ async def test_dlq_list_json_and_filters(pool, test_db_uri, capsys) -> None:
     assert {r["error_type"] for r in by_type} == {"SCHEMA_MISMATCH"}
 
 
+async def test_dlq_list_open_only_excludes_replayed_records(pool, test_db_uri, capsys) -> None:
+    await seed_merchant(pool, merchant_id=MERCHANT, vertical="pharmacy")
+    await _seed_dlq(pool, key="bad-open")
+    await _seed_dlq(pool, key="bad-replayed")
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE dlq_records SET replayed_at = now() "
+            "WHERE payload_id = (SELECT payload_id FROM raw_payloads WHERE idempotency_key = $1)",
+            "bad-replayed",
+        )
+
+    # Default listing still shows both open and replayed records.
+    await _main(["dlq", "list", "--dsn", test_db_uri, "--format", "json"])
+    assert len(json.loads(capsys.readouterr().out)) == 2
+
+    code = await _main(
+        ["dlq", "list", "--dsn", test_db_uri, "--open-only", "--format", "json"]
+    )
+    records = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert len(records) == 1
+    assert records[0]["replayed_at"] is None
+
+
+async def test_dlq_list_run_id_filter(pool, test_db_uri, capsys) -> None:
+    await seed_merchant(pool, merchant_id=MERCHANT, vertical="pharmacy")
+    target_run = await _seed_dlq(pool, key="bad-target")
+    await _seed_dlq(pool, key="bad-other-run")
+
+    code = await _main(
+        [
+            "dlq", "list", "--dsn", test_db_uri,
+            "--run-id", str(target_run), "--format", "json",
+        ]
+    )
+    records = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert len(records) == 1
+
+    # Unknown run matches nothing (empty, not an error), and filters compose.
+    await _main(
+        ["dlq", "list", "--dsn", test_db_uri, "--run-id", "9999", "--format", "json"]
+    )
+    assert json.loads(capsys.readouterr().out) == []
+    await _main(
+        [
+            "dlq", "list", "--dsn", test_db_uri,
+            "--run-id", str(target_run), "--open-only", "--format", "json",
+        ]
+    )
+    assert len(json.loads(capsys.readouterr().out)) == 1
+
+
 async def test_dlq_list_rejects_unknown_error_type() -> None:
     try:
         await _main(["dlq", "list", "--error-type", "NO_SUCH_TYPE", "--dsn", "x"])
