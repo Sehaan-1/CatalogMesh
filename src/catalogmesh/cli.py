@@ -6,7 +6,8 @@
     catalogmesh rollback       --run-id <id>    # discard the staged sync
     catalogmesh schema-report  --vertical <v>   # ranked Schema Evolution Proposal
                                                 #   [--format md|json]
-    catalogmesh dlq list       [--merchant X] [--error-type Y] [--format table|json]
+    catalogmesh dlq list       [--merchant X] [--error-type Y] [--open-only]
+                                [--run-id N] [--format table|json]
     catalogmesh dlq replay     --run-id <id> [--dry-run]   # reprocess from raw log
     catalogmesh freshness-check [--max-age-seconds N] [--format table|json]
     catalogmesh csv validate --file <path>  # offline, no DB writes
@@ -97,6 +98,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[member.value for member in DlqErrorType],
         help="restrict to one error type",
     )
+    dlq_list.add_argument(
+        "--open-only",
+        action="store_true",
+        help="only records not yet replayed (replayed_at IS NULL)",
+    )
+    dlq_list.add_argument("--run-id", type=int, help="restrict to one ingestion run")
     dlq_list.add_argument("--limit", type=int, default=50)
     dlq_list.add_argument("--format", choices=("table", "json"), default="table")
     _add_dsn(dlq_list)
@@ -268,6 +275,9 @@ async def _dlq_list_command(
     error_type: str | None,
     limit: int,
     output_format: str,
+    *,
+    open_only: bool = False,
+    run_id: int | None = None,
 ) -> str:
     pool = await create_pool(dsn)
     try:
@@ -276,6 +286,8 @@ async def _dlq_list_command(
                 conn,
                 merchant_id=merchant,
                 error_type=DlqErrorType(error_type) if error_type else None,
+                open_only=open_only,
+                run_id=run_id,
                 limit=limit,
             )
     finally:
@@ -443,6 +455,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                             args.error_type,
                             args.limit,
                             args.format,
+                            open_only=args.open_only,
+                            run_id=args.run_id,
                         )
                     )
                 )
