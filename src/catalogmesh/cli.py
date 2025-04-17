@@ -275,7 +275,6 @@ async def _dlq_list_command(
     error_type: str | None,
     limit: int,
     output_format: str,
-    *,
     open_only: bool = False,
     run_id: int | None = None,
 ) -> str:
