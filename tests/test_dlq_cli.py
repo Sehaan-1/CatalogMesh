@@ -5,7 +5,7 @@ the immutable raw log after an adapter/contract fix), and
 import asyncio
 import json
 
-from catalogmesh.cli import main
+from catalogmesh.cli import build_parser, main
 from catalogmesh.contracts import LATEST_VERSION
 from catalogmesh.db.repo import start_run, upsert_canonical
 from tests.conftest import enqueue, process_one, seed_merchant, ts
@@ -161,6 +161,18 @@ async def test_dlq_list_run_id_filter(pool, test_db_uri, capsys) -> None:
         ]
     )
     assert len(json.loads(capsys.readouterr().out)) == 1
+
+
+def test_dlq_list_parser_defaults_to_all_records() -> None:
+    args = build_parser().parse_args(["dlq", "list"])
+    assert args.open_only is False
+    assert args.run_id is None
+
+
+def test_dlq_list_parser_accepts_open_only_and_run_id() -> None:
+    args = build_parser().parse_args(["dlq", "list", "--open-only", "--run-id", "7"])
+    assert args.open_only is True
+    assert args.run_id == 7
 
 
 async def test_dlq_list_rejects_unknown_error_type() -> None:
