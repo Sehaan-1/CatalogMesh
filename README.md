@@ -17,7 +17,12 @@ docker compose up --build   # Postgres + end-to-end demo on :8000
 
 The demo resets its schema, runs all three verticals through real transports
 (signed webhook POST, REST poll, CSV), prints a freshness report, then serves
-`/metrics`, `/health/merchants`, and `/webhooks/{merchant}`.
+`/metrics`, `/health/merchants`, and `/webhooks/{merchant}`. A caller that
+received `202` with a `payload_id` can poll `GET /webhooks/payloads/{payload_id}`
+(shared secret via `Authorization: Bearer …`, `X-Api-Key`, or HMAC
+`X-Signature`/`X-Timestamp`) to learn whether the job is `pending`,
+`processed`, or in the DLQ — the raw payload is never returned unless
+`?include_payload=true` is explicitly requested.
 
 ## Demo
 
