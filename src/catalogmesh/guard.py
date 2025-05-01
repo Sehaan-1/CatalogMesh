@@ -18,6 +18,7 @@ that is precisely what makes a truncated partner file detectable.
 
 import json
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
@@ -79,6 +80,42 @@ class CatalogDiff:
         }
 
 
+# Inclusive bounds per threshold: percentages are shares of a catalog, and a
+# price-ratio ceiling below 1.0 would trip on price *decreases* too.
+POLICY_RANGES: Final = {
+    "max_deactivated_pct": (0.0, 100.0),
+    "max_zero_price_pct": (0.0, 100.0),
+    "max_price_ratio": (1.0, None),
+}
+
+
+def validate_threshold(field: str, value: float) -> float:
+    """Return ``value`` if it is a legal threshold for ``field``."""
+    try:
+        low, high = POLICY_RANGES[field]
+    except KeyError:
+        raise ValueError(f"unknown policy threshold {field!r}") from None
+    if not math.isfinite(value) or value < low or (high is not None and value > high):
+        bound = f">= {low:g}" if high is None else f"between {low:g} and {high:g}"
+        raise ValueError(f"{field} must be {bound}, got {value!r}")
+    return float(value)
+
+
+def validate_policy_thresholds(
+    *,
+    max_deactivated_pct: float | None = None,
+    max_zero_price_pct: float | None = None,
+    max_price_ratio: float | None = None,
+) -> None:
+    """Validate every supplied threshold; ``None`` means "leave unchanged"."""
+    if max_deactivated_pct is not None:
+        validate_threshold("max_deactivated_pct", max_deactivated_pct)
+    if max_zero_price_pct is not None:
+        validate_threshold("max_zero_price_pct", max_zero_price_pct)
+    if max_price_ratio is not None:
+        validate_threshold("max_price_ratio", max_price_ratio)
+
+
 @dataclass(frozen=True)
 class BlastRadiusPolicy:
     """Per-merchant publish thresholds; defaults are the tuned production values."""
@@ -87,12 +124,28 @@ class BlastRadiusPolicy:
     max_zero_price_pct: float = 5.0
     max_price_ratio: float = 3.0
 
+    def __post_init__(self) -> None:
+        validate_policy_thresholds(
+            max_deactivated_pct=self.max_deactivated_pct,
+            max_zero_price_pct=self.max_zero_price_pct,
+            max_price_ratio=self.max_price_ratio,
+        )
+
     def as_dict(self) -> dict[str, float]:
         return {
             "max_deactivated_pct": self.max_deactivated_pct,
             "max_zero_price_pct": self.max_zero_price_pct,
             "max_price_ratio": self.max_price_ratio,
         }
+
+
+def validate_policy(policy: BlastRadiusPolicy) -> None:
+    """Validate a fully-resolved policy (all three thresholds)."""
+    validate_policy_thresholds(
+        max_deactivated_pct=policy.max_deactivated_pct,
+        max_zero_price_pct=policy.max_zero_price_pct,
+        max_price_ratio=policy.max_price_ratio,
+    )
 
 
 DEFAULT_POLICY = BlastRadiusPolicy()
@@ -320,6 +373,11 @@ async def set_policy(
     max_price_ratio: float | None = None,
 ) -> BlastRadiusPolicy:
     """Insert-or-update the merchant's thresholds (on-call tooling / tests)."""
+    validate_policy_thresholds(
+        max_deactivated_pct=max_deactivated_pct,
+        max_zero_price_pct=max_zero_price_pct,
+        max_price_ratio=max_price_ratio,
+    )
     current = await get_policy(conn, merchant_id)
     effective = BlastRadiusPolicy(
         max_deactivated_pct=(
