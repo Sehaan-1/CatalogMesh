@@ -10,6 +10,7 @@
                                 [--run-id N] [--format table|json]
     catalogmesh dlq replay     --run-id <id> [--dry-run]   # reprocess from raw log
     catalogmesh freshness-check [--max-age-seconds N] [--format table|json]
+    catalogmesh policy show    --merchant <id> [--format table|json]
     catalogmesh csv validate --file <path>  # offline, no DB writes
                                                 #   [--vertical v] [--contract-version N]
                                                 #   [--format table|json]
@@ -36,8 +37,10 @@ from catalogmesh.guard import (
     BLOCKED_STATUS,
     DEFAULT_RUN_LIST_LIMIT,
     RUN_STATUSES,
+    BlastRadiusPolicy,
     RunInspection,
     approve_run,
+    get_policy,
     inspect_run,
     list_runs,
     rollback_run,
@@ -48,6 +51,16 @@ from catalogmesh.transports.csv_ingestor import CsvValidationReport, validate_cs
 
 DSN_ENV = "CATALOGMESH_DATABASE_URL"
 VERTICALS = ("restaurant", "supermarket", "pharmacy")
+
+
+def _add_merchant(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--merchant",
+        "--merchant-id",
+        dest="merchant",
+        required=True,
+        help="merchant_id whose blast-radius policy is shown/set",
+    )
 
 
 def _add_dsn(command: argparse.ArgumentParser) -> None:
@@ -143,6 +156,19 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"contract version (default: {LATEST_VERSION})",
     )
     csv_validate.add_argument("--format", choices=("table", "json"), default="table")
+
+    policy = sub.add_parser(
+        "policy",
+        aliases=["policies"],
+        help="per-merchant blast-radius safety thresholds",
+    )
+    policy_sub = policy.add_subparsers(dest="policy_command", required=True)
+    policy_show = policy_sub.add_parser(
+        "show", help="effective thresholds for one merchant (defaults if unconfigured)"
+    )
+    _add_merchant(policy_show)
+    policy_show.add_argument("--format", choices=("table", "json"), default="table")
+    _add_dsn(policy_show)
     return parser
 
 
@@ -344,6 +370,31 @@ async def _dlq_replay_command(dsn: str, run_id: int, dry_run: bool, output_forma
     return f"{table}\n{summary}"
 
 
+def _policy_payload(merchant_id: str, policy: BlastRadiusPolicy) -> dict[str, object]:
+    return {"merchant_id": merchant_id, **policy.as_dict(), "policy": policy.as_dict()}
+
+
+def _render_policy(merchant_id: str, policy: BlastRadiusPolicy) -> str:
+    thresholds = policy.as_dict()
+    fields = ("max_deactivated_pct", "max_zero_price_pct", "max_price_ratio")
+    rows = [[merchant_id] + [f"{thresholds[field]:.4f}" for field in fields]]
+    return _render_table(
+        ("merchant", "max_deactivated_pct", "max_zero_price_pct", "max_price_ratio"), rows
+    )
+
+
+async def _policy_show_command(dsn: str, merchant_id: str, output_format: str) -> str:
+    pool = await create_pool(dsn)
+    try:
+        async with pool.acquire() as conn:
+            policy = await get_policy(conn, merchant_id)
+    finally:
+        await pool.close()
+    if output_format == "json":
+        return json.dumps(_policy_payload(merchant_id, policy), indent=2, sort_keys=True)
+    return _render_policy(merchant_id, policy)
+
+
 async def _freshness_command(
     dsn: str, max_age_seconds: float, output_format: str
 ) -> tuple[str, int]:
@@ -462,6 +513,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             print(
                 asyncio.run(_dlq_replay_command(args.dsn, args.run_id, args.dry_run, args.format))
+            )
+            return 0
+        if args.command in {"policy", "policies"} and args.policy_command == "show":
+            print(
+                asyncio.run(_policy_show_command(args.dsn, args.merchant, args.format))
             )
             return 0
         if args.command == "freshness-check":
