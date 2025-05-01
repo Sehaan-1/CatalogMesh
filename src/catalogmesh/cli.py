@@ -11,6 +11,9 @@
     catalogmesh dlq replay     --run-id <id> [--dry-run]   # reprocess from raw log
     catalogmesh freshness-check [--max-age-seconds N] [--format table|json]
     catalogmesh policy show    --merchant <id> [--format table|json]
+    catalogmesh policy set     --merchant <id> [--max-deactivated-pct 0..100]
+                                 [--max-zero-price-pct 0..100] [--max-price-ratio >=1]
+                                 [--format table|json]
     catalogmesh csv validate --file <path>  # offline, no DB writes
                                                 #   [--vertical v] [--contract-version N]
                                                 #   [--format table|json]
@@ -26,7 +29,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from catalogmesh.contracts import LATEST_VERSION
@@ -44,6 +47,8 @@ from catalogmesh.guard import (
     inspect_run,
     list_runs,
     rollback_run,
+    set_policy,
+    validate_threshold,
 )
 from catalogmesh.health import DEFAULT_MAX_AGE_SECONDS, merchant_health
 from catalogmesh.schema_report import build_schema_evolution_proposal
@@ -61,6 +66,22 @@ def _add_merchant(command: argparse.ArgumentParser) -> None:
         required=True,
         help="merchant_id whose blast-radius policy is shown/set",
     )
+
+
+def _threshold_type(field: str) -> Callable[[str], float]:
+    """argparse type for one policy field; guard owns the valid range."""
+
+    def parse(raw: str) -> float:
+        try:
+            value = float(raw)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{field} must be a number, got {raw!r}") from None
+        try:
+            return validate_threshold(field, value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+
+    return parse
 
 
 def _add_dsn(command: argparse.ArgumentParser) -> None:
@@ -169,6 +190,33 @@ def build_parser() -> argparse.ArgumentParser:
     _add_merchant(policy_show)
     policy_show.add_argument("--format", choices=("table", "json"), default="table")
     _add_dsn(policy_show)
+    policy_set = policy_sub.add_parser(
+        "set", help="update one merchant's thresholds (only given fields change)"
+    )
+    _add_merchant(policy_set)
+    policy_set.add_argument(
+        "--max-deactivated-pct",
+        type=_threshold_type("max_deactivated_pct"),
+        default=None,
+        metavar="0..100",
+        help="max share of live catalog a sync may deactivate, percent",
+    )
+    policy_set.add_argument(
+        "--max-zero-price-pct",
+        type=_threshold_type("max_zero_price_pct"),
+        default=None,
+        metavar="0..100",
+        help="max share of staged items priced at zero, percent",
+    )
+    policy_set.add_argument(
+        "--max-price-ratio",
+        type=_threshold_type("max_price_ratio"),
+        default=None,
+        metavar=">=1",
+        help="max new/old price ratio for a modified item",
+    )
+    policy_set.add_argument("--format", choices=("table", "json"), default="table")
+    _add_dsn(policy_set)
     return parser
 
 
@@ -395,6 +443,46 @@ async def _policy_show_command(dsn: str, merchant_id: str, output_format: str) -
     return _render_policy(merchant_id, policy)
 
 
+async def _policy_set_command(
+    dsn: str,
+    merchant_id: str,
+    output_format: str,
+    *,
+    max_deactivated_pct: float | None = None,
+    max_zero_price_pct: float | None = None,
+    max_price_ratio: float | None = None,
+) -> str:
+    if (
+        max_deactivated_pct is None
+        and max_zero_price_pct is None
+        and max_price_ratio is None
+    ):
+        raise ValueError(
+            "policy set requires at least one of --max-deactivated-pct, "
+            "--max-zero-price-pct, --max-price-ratio"
+        )
+    pool = await create_pool(dsn)
+    try:
+        async with pool.acquire() as conn:
+            known = await conn.fetchval(
+                "SELECT 1 FROM merchants WHERE merchant_id = $1", merchant_id
+            )
+            if known is None:
+                raise ValueError(f"unknown merchant {merchant_id}")
+            policy = await set_policy(
+                conn,
+                merchant_id,
+                max_deactivated_pct=max_deactivated_pct,
+                max_zero_price_pct=max_zero_price_pct,
+                max_price_ratio=max_price_ratio,
+            )
+    finally:
+        await pool.close()
+    if output_format == "json":
+        return json.dumps(_policy_payload(merchant_id, policy), indent=2, sort_keys=True)
+    return _render_policy(merchant_id, policy)
+
+
 async def _freshness_command(
     dsn: str, max_age_seconds: float, output_format: str
 ) -> tuple[str, int]:
@@ -516,8 +604,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         if args.command in {"policy", "policies"} and args.policy_command == "show":
+            print(asyncio.run(_policy_show_command(args.dsn, args.merchant, args.format)))
+            return 0
+        if args.command in {"policy", "policies"} and args.policy_command == "set":
             print(
-                asyncio.run(_policy_show_command(args.dsn, args.merchant, args.format))
+                asyncio.run(
+                    _policy_set_command(
+                        args.dsn,
+                        args.merchant,
+                        args.format,
+                        max_deactivated_pct=args.max_deactivated_pct,
+                        max_zero_price_pct=args.max_zero_price_pct,
+                        max_price_ratio=args.max_price_ratio,
+                    )
+                )
             )
             return 0
         if args.command == "freshness-check":
