@@ -89,11 +89,25 @@ On-call tooling includes `catalogmesh runs list|inspect` (the blocked-run inbox:
 merchant, staged/live counts, thresholds, and the exact tripped rules from the
 pre-approval diff), `catalogmesh dlq list|replay` (triage + synchronous reprocessing
 from the raw log, `--dry-run` supported), `catalogmesh freshness-check`
-(cron exit code), `GET /metrics` + `GET /health/merchants`
+(cron exit code), `catalogmesh policy show|set` (per-merchant blast-radius
+thresholds, see below), `GET /metrics` + `GET /health/merchants`
 (`ingestion_lag_seconds`, `dlq_rate_by_error_type`,
 `circuit_breaker_trips_total`, `catalog_freshness_p95_seconds`), a chaos
 suite (429 storms, truncated 50k feeds, out-of-order races, HMAC floods,
 e2e replay recovery), and the one-command three-vertical demo.
+
+Operators can tune a merchant's blast-radius thresholds without SQL:
+
+```console
+catalogmesh policy show --merchant m-super            # effective values (defaults if unconfigured)
+catalogmesh policy set  --merchant m-super --max-deactivated-pct 10 --max-price-ratio 2.5
+```
+
+`policy set` changes only the flags given (the rest keep their current values)
+and prints the effective policy; `--format json` is supported on both commands.
+Ranges are validated before any write: the two percentages must be within
+0–100 and `--max-price-ratio` at least 1 (exit 2 on a bad value, exit 1 for an
+unknown merchant or a `set` with no threshold flags).
 
 ## Benchmarks
 
@@ -127,7 +141,7 @@ src/catalogmesh/
   metrics.py            # hand-rolled Prometheus registry
   observability.py      # /metrics + /health/merchants app
   demo.py               # three-vertical end-to-end demo entrypoint
-  cli.py                # runs|approve|rollback|schema-report|dlq|freshness-check
+  cli.py                # runs|approve|rollback|schema-report|dlq|freshness-check|policy
 scripts/benchmark.py    # the numbers quoted above
 fixtures/               # multi-vertical partner payloads (valid + invalid)
 tests/                  # contract matrix + Postgres integration + chaos (187)
