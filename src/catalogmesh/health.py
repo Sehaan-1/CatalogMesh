@@ -20,6 +20,8 @@ class MerchantHealth:
     pending_jobs: int
     dlq_records: int
     fresh: bool
+    open_dlq_records: int = 0  # replayed_at IS NULL: still needs attention
+    replayed_dlq_records: int = 0  # replayed_at IS NOT NULL: resolved history
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -30,6 +32,8 @@ class MerchantHealth:
             else None,
             "pending_jobs": self.pending_jobs,
             "dlq_records": self.dlq_records,
+            "open_dlq_records": self.open_dlq_records,
+            "replayed_dlq_records": self.replayed_dlq_records,
             "fresh": self.fresh,
         }
 
@@ -47,7 +51,11 @@ SELECT
         WHERE p.merchant_id = m.merchant_id
           AND j.status IN ('pending', 'processing')) AS pending_jobs,
     (SELECT count(*) FROM dlq_records d
-        WHERE d.merchant_id = m.merchant_id) AS dlq_records
+        WHERE d.merchant_id = m.merchant_id
+          AND d.replayed_at IS NULL) AS open_dlq_records,
+    (SELECT count(*) FROM dlq_records d
+        WHERE d.merchant_id = m.merchant_id
+          AND d.replayed_at IS NOT NULL) AS replayed_dlq_records
 FROM merchants m
 ORDER BY m.merchant_id
 """
@@ -67,14 +75,18 @@ async def merchant_health(
     for row in rows:
         age = row["catalog_age_seconds"]
         catalog_age = float(age) if age is not None else None
+        open_dlq = int(row["open_dlq_records"])
+        replayed_dlq = int(row["replayed_dlq_records"])
         health.append(
             MerchantHealth(
                 merchant_id=str(row["merchant_id"]),
                 last_payload_at=row["last_payload_at"],
                 catalog_age_seconds=catalog_age,
                 pending_jobs=int(row["pending_jobs"]),
-                dlq_records=int(row["dlq_records"]),
+                dlq_records=open_dlq + replayed_dlq,
                 fresh=catalog_age is not None and catalog_age <= max_age_seconds,
+                open_dlq_records=open_dlq,
+                replayed_dlq_records=replayed_dlq,
             )
         )
     return health
