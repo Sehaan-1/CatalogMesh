@@ -160,6 +160,59 @@ async def test_health_endpoint_flags_stale_catalog(pool) -> None:
     assert entry["catalog_age_seconds"] > 60.0
 
 
+async def test_health_endpoint_reports_actionable_counts(pool) -> None:
+    await seed_merchant(pool, merchant_id=MERCHANT, vertical="pharmacy")
+    enqueued = await enqueue(
+        pool,
+        {"product_code": "RX-AGED"},
+        idempotency_key="aged-job",
+        source_updated_at=ts(1),
+        merchant_id=MERCHANT,
+    )
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO dlq_records (payload_id, merchant_id, error_type, error_detail) "
+            "VALUES ($1, $2, 'SCHEMA_MISMATCH', 'open')",
+            enqueued.payload_id,
+            MERCHANT,
+        )
+        await conn.execute(
+            "INSERT INTO dlq_records "
+            "(payload_id, merchant_id, error_type, error_detail, replayed_at) "
+            "VALUES ($1, $2, 'INVALID_PRICE', 'resolved', now())",
+            enqueued.payload_id,
+            MERCHANT,
+        )
+        run_id = await start_run(conn, merchant_id=MERCHANT, source="csv")
+        await conn.execute(
+            "UPDATE ingestion_runs SET status = 'blocked_pending_approval' WHERE run_id = $1",
+            run_id,
+        )
+        await conn.execute(
+            "UPDATE ingestion_jobs SET created_at = now() - interval '90 minutes' "
+            "WHERE payload_id = $1",
+            enqueued.payload_id,
+        )
+    app = await create_app(pool, SECRET)
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://obs.test") as client:
+        response = await client.get("/health/merchants")
+    assert response.status_code == 200
+    payload = response.json()
+    entry = next(m for m in payload["merchants"] if m["merchant_id"] == MERCHANT)
+    assert entry["pending_jobs"] == 1
+    assert entry["open_dlq_records"] == 1
+    assert entry["replayed_dlq_records"] == 1
+    assert entry["dlq_records"] == 2
+    assert entry["blocked_runs"] == 1
+    assert entry["oldest_pending_job_age_seconds"] is not None
+    assert entry["oldest_pending_job_age_seconds"] >= 5400.0
+    assert payload["open_dlq_records"] == 1
+    assert payload["replayed_dlq_records"] == 1
+    assert payload["blocked_runs"] == 1
+    assert payload["oldest_pending_job_age_seconds"] == entry["oldest_pending_job_age_seconds"]
+
+
 # ---------------------------------------------------------------------------
 # hook tests (the instruments fire from real platform paths)
 # ---------------------------------------------------------------------------
