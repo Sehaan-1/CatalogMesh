@@ -4,8 +4,10 @@
 
 - ``GET /metrics``  — Prometheus text exposition from the in-process
   registry (My Planning 011: scrape-friendly, zero new dependencies),
-- ``GET /health/merchants`` — per-merchant freshness/queue/DLQ JSON, the
-  exact view an on-call page or uptime probe consumes,
+- ``GET /health/merchants`` — per-merchant freshness/queue/DLQ JSON (open
+  vs replayed DLQ records, blocked runs, oldest pending job age, plus
+  platform-wide totals of the same), the exact view an on-call page or
+  uptime probe consumes,
 - ``GET /webhooks/payloads/{payload_id}`` — authenticated outcome lookup for
   a payload accepted with ``202`` (aliases: ``/payloads/{payload_id}``,
   ``/webhook-payloads/{payload_id}``, ``/payload-status/{payload_id}``).
@@ -164,10 +166,21 @@ async def create_app(
     async def health() -> dict[str, Any]:
         async with pool.acquire() as conn:
             merchants = await merchant_health(conn, max_age_seconds=max_age_seconds)
+        oldest_pending = max(
+            (m.oldest_pending_job_age_seconds for m in merchants
+             if m.oldest_pending_job_age_seconds is not None),
+            default=None,
+        )
         return {
             "max_age_seconds": max_age_seconds,
             "merchants": [m.as_dict() for m in merchants],
             "all_fresh": all(m.fresh for m in merchants),
+            "open_dlq_records": sum(m.open_dlq_records for m in merchants),
+            "replayed_dlq_records": sum(m.replayed_dlq_records for m in merchants),
+            "blocked_runs": sum(m.blocked_runs for m in merchants),
+            "oldest_pending_job_age_seconds": round(oldest_pending, 3)
+            if oldest_pending is not None
+            else None,
         }
 
     @app.get("/webhooks/payloads/{payload_id}")
