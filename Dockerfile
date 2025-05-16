@@ -23,6 +23,11 @@ USER appuser
 
 EXPOSE 8000
 
+# /health/merchants also exercises the database pool, so a 200 means the
+# process is serving and can reach Postgres.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/merchants', timeout=4)"
+
 # Resets the demo schema, runs all three verticals end-to-end, prints the
 # report, then serves /metrics and /health/merchants until stopped.
 CMD ["python", "-m", "catalogmesh.demo"]
