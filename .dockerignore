@@ -1,0 +1,22 @@
+# Keep the build context to what the image actually copies:
+# pyproject.toml, README.md, and src/ (see Dockerfile).
+.git
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+dist
+build
+*.egg-info
+tests
+fixtures
+scripts
+docs
+.github
+.dockerignore
+docker-compose.yml
+.system-map.md
