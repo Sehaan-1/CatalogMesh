@@ -31,6 +31,9 @@ services:
 
   demo:
     build: .
+    image: catalogmesh:local
+    container_name: catalogmesh-demo
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
@@ -38,6 +41,19 @@ services:
       CATALOGMESH_DATABASE_URL: postgresql://catalogmesh:catalogmesh@postgres:5432/catalogmesh
     ports:
       - "8000:8000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      # The demo seeds all three verticals before serving, so allow longer
+      # than the image default before counting probes against it.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/merchants', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
 volumes:
   catalogmesh-pgdata:
