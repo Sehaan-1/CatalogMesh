@@ -5,20 +5,29 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: catalogmesh-postgres
+    restart: unless-stopped
     environment:
       # Dev-only credentials; real deployments inject secrets via the environment.
       POSTGRES_USER: catalogmesh
       POSTGRES_PASSWORD: catalogmesh
       POSTGRES_DB: catalogmesh
     ports:
-      - "5432:5432"
+      # Loopback only: the published port is for local psql/debugging, and
+      # the demo reaches Postgres over the compose network, not via the host.
+      - "127.0.0.1:5432:5432"
     volumes:
       - catalogmesh-pgdata:/var/lib/postgresql/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U catalogmesh -d catalogmesh"]
       interval: 5s
       timeout: 3s
       retries: 10
+      start_period: 10s
 
   demo:
     build: .
