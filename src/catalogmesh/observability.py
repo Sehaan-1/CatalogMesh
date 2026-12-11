@@ -167,8 +167,11 @@ async def create_app(
         async with pool.acquire() as conn:
             merchants = await merchant_health(conn, max_age_seconds=max_age_seconds)
         oldest_pending = max(
-            (m.oldest_pending_job_age_seconds for m in merchants
-             if m.oldest_pending_job_age_seconds is not None),
+            (
+                m.oldest_pending_job_age_seconds
+                for m in merchants
+                if m.oldest_pending_job_age_seconds is not None
+            ),
             default=None,
         )
         return {

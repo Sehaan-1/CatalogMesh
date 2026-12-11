@@ -84,10 +84,16 @@ def test_policy_set_parser_defaults_to_no_change() -> None:
 def test_policy_set_parser_accepts_range_boundaries() -> None:
     args = build_parser().parse_args(
         [
-            "policy", "set", "--merchant", MERCHANT,
-            "--max-deactivated-pct", "0",
-            "--max-zero-price-pct", "100",
-            "--max-price-ratio", "1",
+            "policy",
+            "set",
+            "--merchant",
+            MERCHANT,
+            "--max-deactivated-pct",
+            "0",
+            "--max-zero-price-pct",
+            "100",
+            "--max-price-ratio",
+            "1",
         ]
     )
     assert args.max_deactivated_pct == 0.0
@@ -120,10 +126,18 @@ async def test_policy_set_updates_only_given_thresholds(pool, test_db_uri, capsy
 
     code = await _main(
         [
-            "policy", "set", "--merchant", MERCHANT,
-            "--max-deactivated-pct", "10",
-            "--max-price-ratio", "2.5",
-            "--format", "json", "--dsn", test_db_uri,
+            "policy",
+            "set",
+            "--merchant",
+            MERCHANT,
+            "--max-deactivated-pct",
+            "10",
+            "--max-price-ratio",
+            "2.5",
+            "--format",
+            "json",
+            "--dsn",
+            test_db_uri,
         ]
     )
     payload = json.loads(capsys.readouterr().out)
@@ -146,8 +160,14 @@ async def test_policy_set_table_output_and_show_roundtrip(pool, test_db_uri, cap
 
     code = await _main(
         [
-            "policy", "set", "--merchant", MERCHANT,
-            "--max-zero-price-pct", "1.5", "--dsn", test_db_uri,
+            "policy",
+            "set",
+            "--merchant",
+            MERCHANT,
+            "--max-zero-price-pct",
+            "1.5",
+            "--dsn",
+            test_db_uri,
         ]
     )
     out = capsys.readouterr().out
@@ -174,8 +194,14 @@ async def test_policy_set_requires_at_least_one_threshold(pool, test_db_uri, cap
 async def test_policy_set_rejects_unknown_merchant(pool, test_db_uri, capsys) -> None:
     code = await _main(
         [
-            "policy", "set", "--merchant", "m-ghost",
-            "--max-deactivated-pct", "10", "--dsn", test_db_uri,
+            "policy",
+            "set",
+            "--merchant",
+            "m-ghost",
+            "--max-deactivated-pct",
+            "10",
+            "--dsn",
+            test_db_uri,
         ]
     )
 

@@ -452,11 +452,7 @@ async def _policy_set_command(
     max_zero_price_pct: float | None = None,
     max_price_ratio: float | None = None,
 ) -> str:
-    if (
-        max_deactivated_pct is None
-        and max_zero_price_pct is None
-        and max_price_ratio is None
-    ):
+    if max_deactivated_pct is None and max_zero_price_pct is None and max_price_ratio is None:
         raise ValueError(
             "policy set requires at least one of --max-deactivated-pct, "
             "--max-zero-price-pct, --max-price-ratio"
